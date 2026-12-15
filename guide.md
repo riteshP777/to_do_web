@@ -150,7 +150,7 @@ Browser (frontend/index.html & home.html on S3 + CloudFront)
 5. Scroll to **Runtime settings** -> verify **Handler** is `index.handler` (click **Edit** if it is not).
 6. Open **Configuration -> Environment variables -> Edit** and add:
    - `TABLE_NAME` = `Tasks`
-   - `ALLOWED_ORIGIN` = `http://localhost:3000` *(or your production HTTPS domain; you can use `*` while testing locally)*
+   - `ALLOWED_ORIGIN` = `*` *(temporarily until CloudFront is created in Step 6B, or `http://localhost:3000` for local preview; once CloudFront is created, change this to your exact CloudFront URL such as `https://d1234abcd5678.cloudfront.net` — **no trailing slash**, **no quotes**, and **single origin only**, not comma-separated)*
 7. Click **Save**.
 
 ---
@@ -245,7 +245,7 @@ window.AURA_CONFIG = {
 2. Create a **CloudFront distribution** pointing to that S3 bucket using **Origin Access Control (OAC)**, with **Default root object** set to `index.html`.
 3. Update:
    - **Cognito App Client Hosted UI** Callback URL to `https://<cloudfront-domain>/home.html` and Sign-out URL to `https://<cloudfront-domain>/index.html`.
-   - **Lambda `ALLOWED_ORIGIN`** and **API Gateway CORS / Gateway Responses** to `https://<cloudfront-domain>` (and redeploy API Gateway `prod` stage!).
+   - **Lambda `ALLOWED_ORIGIN`** to `https://<cloudfront-domain>` (no quotes, no trailing slash), and **API Gateway CORS / Gateway Responses** (`DEFAULT_4XX` / `DEFAULT_5XX`) to `'https://<cloudfront-domain>'` (wrapped in single quotes, no trailing slash), then redeploy the API Gateway `prod` stage!
 
 ### 6B. Option 2 — Local Static Preview (Optional)
 From the project root, serve `frontend/` on port `3000` with any static file server (e.g., `npx serve frontend -l 3000`), then open `http://localhost:3000`.
