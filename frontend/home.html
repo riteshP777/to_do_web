@@ -3,21 +3,15 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Aura Todo | Premium Task Manager</title>
-    
-    <!-- Google Fonts: Plus Jakarta Sans for premium typography -->
+    <title>Aura Todo | My Tasks</title>
+
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
-    
-    <!-- Font Awesome Icons for high quality visuals -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    
-    <!-- Link styles -->
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="/public/css/style.css">
 </head>
 <body>
-    <!-- Background glow elements for aesthetic depth -->
     <div class="blob blob-1"></div>
     <div class="blob blob-2"></div>
     <div class="blob blob-3"></div>
@@ -36,19 +30,51 @@
                     </div>
                 </div>
             </div>
-            
+
             <div class="header-right">
                 <div class="date-display" id="current-date">
                     <i class="fa-regular fa-calendar-days"></i>
-                    <span id="date-text">Saturday, June 13</span>
+                    <span id="date-text">Today</span>
                 </div>
-                
+
+                <div class="user-badge hidden" id="user-badge">
+                    <i class="fa-regular fa-circle-user"></i>
+                    <span id="user-email"></span>
+                </div>
+
+                <button type="button" class="btn-secondary auth-trigger" id="logout-btn">
+                    <i class="fa-solid fa-right-from-bracket"></i> Log Out
+                </button>
+
                 <button class="theme-toggle" id="theme-toggle-btn" aria-label="Toggle Night Mode">
                     <span class="sun-icon"><i class="fa-solid fa-sun"></i></span>
                     <span class="moon-icon"><i class="fa-solid fa-moon"></i></span>
                 </button>
             </div>
         </header>
+
+        <!-- STATUS / ERROR BANNER -->
+        <div id="status-banner" class="status-banner card hidden" role="alert" aria-live="polite">
+            <div class="banner-message">
+                <i class="fa-solid fa-circle-exclamation"></i>
+                <span id="status-banner-text"></span>
+            </div>
+            <button type="button" id="dismiss-status-btn" class="close-modal-btn" aria-label="Dismiss error">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+        </div>
+
+        <!-- ONE-TIME LOCALSTORAGE MIGRATION BANNER -->
+        <div id="migration-banner" class="migration-banner card hidden">
+            <div class="banner-message">
+                <i class="fa-solid fa-cloud-arrow-up"></i>
+                <span id="migration-banner-text"></span>
+            </div>
+            <div class="banner-actions">
+                <button type="button" id="import-local-btn" class="btn-primary banner-btn">Import Tasks</button>
+                <button type="button" id="dismiss-migration-btn" class="btn-secondary banner-btn">Dismiss</button>
+            </div>
+        </div>
 
         <!-- DASHBOARD STATS -->
         <section class="dashboard-section card">
@@ -74,7 +100,7 @@
                         <p id="progress-comment">Ready to crush some goals?</p>
                     </div>
                 </div>
-                
+
                 <div class="stat-box">
                     <div class="stat-icon pending-icon">
                         <i class="fa-solid fa-list-check"></i>
@@ -119,9 +145,8 @@
                             <i class="fa-solid fa-plus"></i>
                         </button>
                     </div>
-                    
+
                     <div class="form-advanced-options">
-                        <!-- Category Picker -->
                         <div class="option-field">
                             <label><i class="fa-solid fa-tags"></i> Category</label>
                             <div class="category-pills" id="category-pills">
@@ -141,7 +166,6 @@
                         </div>
 
                         <div class="option-row">
-                            <!-- Priority Picker -->
                             <div class="option-field">
                                 <label><i class="fa-solid fa-triangle-exclamation"></i> Priority</label>
                                 <div class="priority-select-wrapper">
@@ -154,7 +178,6 @@
                                 </div>
                             </div>
 
-                            <!-- Due Date Picker -->
                             <div class="option-field">
                                 <label><i class="fa-solid fa-clock"></i> Due Date</label>
                                 <div class="date-input-wrapper">
@@ -199,11 +222,12 @@
 
             <!-- TODO LIST -->
             <section class="todo-list-container">
-                <div id="todo-list" class="todo-list">
-                    <!-- Tasks will be rendered here dynamically -->
+                <div id="loading-state" class="empty-state hidden">
+                    <p>Loading your tasks...</p>
                 </div>
 
-                <!-- Empty State -->
+                <div id="todo-list" class="todo-list"></div>
+
                 <div id="empty-state" class="empty-state hidden">
                     <div class="empty-illustration">
                         <div class="circle-glow"></div>
@@ -224,7 +248,7 @@
         </footer>
     </div>
 
-    <!-- EDIT TASK MODAL (hidden by default) -->
+    <!-- EDIT TASK MODAL -->
     <div class="modal-overlay" id="edit-modal">
         <div class="modal card">
             <div class="modal-header">
@@ -233,7 +257,7 @@
             </div>
             <form id="edit-form">
                 <input type="hidden" id="edit-todo-id">
-                
+
                 <div class="form-field">
                     <label for="edit-title">Task Title</label>
                     <input type="text" id="edit-title" required autocomplete="off">
@@ -241,9 +265,7 @@
 
                 <div class="form-field">
                     <label>Category</label>
-                    <div class="modal-category-pills" id="modal-category-pills">
-                        <!-- Dynamic categories will be generated here -->
-                    </div>
+                    <div class="modal-category-pills" id="modal-category-pills"></div>
                 </div>
 
                 <div class="form-row">
@@ -275,9 +297,13 @@
         </div>
     </div>
 
-    <!-- CANVAS FOR CONFETTI BURSTS -->
     <canvas id="confetti-canvas"></canvas>
 
-    <script src="app.js"></script>
+    <script src="/config.js"></script>
+    <script src="/models/authModel.js"></script>
+    <script src="/models/taskModel.js"></script>
+    <script src="/views/confettiView.js"></script>
+    <script src="/views/todoView.js"></script>
+    <script src="/controllers/todoController.js"></script>
 </body>
 </html>

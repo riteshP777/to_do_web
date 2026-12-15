@@ -240,6 +240,18 @@ body {
     gap: 1rem;
 }
 
+.auth-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.auth-trigger {
+    min-height: 42px;
+    padding: 0 1rem;
+    white-space: nowrap;
+}
+
 .date-display {
     display: flex;
     align-items: center;
@@ -1163,6 +1175,10 @@ body {
     margin-bottom: 1.25rem;
 }
 
+.form-field[hidden] {
+    display: none;
+}
+
 .form-field label {
     font-size: 0.85rem;
     font-weight: 700;
@@ -1180,8 +1196,41 @@ body {
     outline: none;
 }
 
-.form-field input[type="text"]:focus {
+.form-field input[type="email"],
+.form-field input[type="password"] {
+    width: 100%;
+    background: var(--input-bg);
+    border: 1px solid var(--input-border);
+    border-radius: 12px;
+    padding: 0.75rem 1rem;
+    color: var(--text-primary);
+    font-size: 0.95rem;
+    outline: none;
+}
+
+.form-field input[type="text"]:focus,
+.form-field input[type="email"]:focus,
+.form-field input[type="password"]:focus {
     border-color: var(--input-focus-border);
+}
+
+.auth-description,
+.auth-status {
+    color: var(--text-secondary);
+    font-size: 0.85rem;
+    line-height: 1.5;
+}
+
+.auth-description {
+    margin: -0.5rem 0 1.25rem;
+}
+
+.auth-status {
+    min-height: 1.3em;
+}
+
+.auth-modal .modal-footer {
+    justify-content: flex-start;
 }
 
 .form-row {
@@ -1231,6 +1280,20 @@ body {
 /*                                MEDIA QUERIES                               */
 /* -------------------------------------------------------------------------- */
 @media (max-width: 768px) {
+    .app-header {
+        align-items: flex-start;
+        gap: 1rem;
+    }
+
+    .header-right {
+        justify-content: flex-end;
+        flex-wrap: wrap;
+    }
+
+    .date-display {
+        display: none;
+    }
+
     .stats-grid {
         grid-template-columns: 1fr;
         gap: 1rem;
@@ -1278,6 +1341,128 @@ body {
 input[type="datetime-local"]::-webkit-calendar-picker-indicator {
     cursor: pointer;
     filter: invert(var(--calendar-icon-invert));
+}
+
+/* -------------------------------------------------------------------------- */
+/*                     SERVERLESS LANDING & STATUS BANNERS                    */
+/* -------------------------------------------------------------------------- */
+.hidden {
+    display: none !important;
+}
+
+.landing-hero {
+    text-align: center;
+    padding: 3rem 2rem;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1.25rem;
+}
+
+.landing-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.4rem 0.9rem;
+    border-radius: 999px;
+    background: rgba(139, 92, 246, 0.12);
+    border: 1px solid rgba(139, 92, 246, 0.3);
+    color: var(--color-purple);
+    font-size: 0.8rem;
+    font-weight: 700;
+}
+
+.landing-hero h2 {
+    font-size: 2rem;
+    font-weight: 800;
+    line-height: 1.2;
+}
+
+.landing-hero p {
+    max-width: 520px;
+    color: var(--text-secondary);
+    line-height: 1.6;
+}
+
+.landing-cta {
+    display: flex;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    justify-content: center;
+    margin-top: 0.5rem;
+}
+
+.landing-btn {
+    min-height: 46px;
+    padding: 0 1.5rem;
+}
+
+.user-badge {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    padding: 0.5rem 0.85rem;
+    border-radius: 12px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    max-width: 210px;
+}
+
+.user-badge span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.status-banner,
+.migration-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.9rem 1.25rem;
+}
+
+.status-banner {
+    border-color: rgba(244, 63, 94, 0.45);
+    background: rgba(244, 63, 94, 0.12);
+}
+
+.status-banner .banner-message i {
+    color: var(--color-red);
+}
+
+.migration-banner {
+    border-color: rgba(139, 92, 246, 0.4);
+    background: rgba(139, 92, 246, 0.1);
+}
+
+.migration-banner .banner-message i {
+    color: var(--color-purple);
+}
+
+.banner-message {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    font-size: 0.9rem;
+    font-weight: 600;
+}
+
+.banner-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-shrink: 0;
+}
+
+.banner-btn {
+    min-height: 36px;
+    padding: 0.45rem 0.95rem;
+    font-size: 0.82rem;
 }
 
 

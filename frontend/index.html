@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Aura Todo | Welcome</title>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="/public/css/style.css">
+</head>
+<body>
+    <div class="blob blob-1"></div>
+    <div class="blob blob-2"></div>
+    <div class="blob blob-3"></div>
+
+    <div class="app-container">
+        <header class="app-header">
+            <div class="header-left">
+                <div class="logo-wrapper">
+                    <div class="logo-icon">
+                        <i class="fa-solid fa-square-check"></i>
+                    </div>
+                    <div>
+                        <h1>AURA</h1>
+                        <p class="subtitle">Focus on what matters</p>
+                    </div>
+                </div>
+            </div>
+
+            <div class="header-right">
+                <div class="auth-actions">
+                    <button type="button" class="btn-secondary auth-trigger" id="login-btn">Log In</button>
+                    <button type="button" class="btn-primary auth-trigger" id="signup-btn">Sign Up</button>
+                </div>
+
+                <button class="theme-toggle" id="theme-toggle-btn" aria-label="Toggle Night Mode">
+                    <span class="sun-icon"><i class="fa-solid fa-sun"></i></span>
+                    <span class="moon-icon"><i class="fa-solid fa-moon"></i></span>
+                </button>
+            </div>
+        </header>
+
+        <main class="main-content">
+            <section class="card landing-hero">
+                <span class="landing-badge"><i class="fa-solid fa-cloud"></i> Synced securely with AWS</span>
+                <h2>Organize your day, anywhere.</h2>
+                <p>
+                    Manage tasks with categories, priorities, due dates, progress tracking, and cloud persistence isolated to your personal account.
+                </p>
+                <div class="landing-cta">
+                    <button type="button" class="btn-primary landing-btn" id="hero-signup-btn">
+                        <span>Get Started</span>
+                        <i class="fa-solid fa-arrow-right"></i>
+                    </button>
+                    <button type="button" class="btn-secondary landing-btn" id="hero-login-btn">Log In</button>
+                </div>
+            </section>
+        </main>
+
+        <footer class="app-footer">
+            <p>© 2026 Aura Todo. Built with ❤️ and modern UI principles.</p>
+        </footer>
+    </div>
+
+    <script src="/config.js"></script>
+    <script src="/models/authModel.js"></script>
+    <script src="/controllers/authController.js"></script>
+</body>
+</html>
