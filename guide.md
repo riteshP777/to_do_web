@@ -3,36 +3,62 @@
 This guide walks you through setting up the complete **Aura Todo** stack in AWS from database to frontend:
 
 1. **DynamoDB** (`Tasks` table)
-2. **Amazon Cognito** (User Pool + Hosted UI + PKCE)
-3. **IAM** (Least-privilege execution role for Lambda)
-4. **AWS Lambda** (`Node.js 20` ES module API handler)
-5. **Amazon API Gateway** (REST API + Cognito Authorizer + CORS + Gateway Responses)
-6. **Frontend Configuration & Hosting** (`frontend/config.js`, S3 + CloudFront or local static preview)
-7. **Testing & Two-User Data Isolation Verification**
-8. **Common Pitfalls & Troubleshooting**
+2. **S3 + CloudFront** (private bucket + HTTPS CDN with Origin Access Control)
+3. **Amazon Cognito** (User Pool + Hosted UI + PKCE)
+4. **IAM** (Least-privilege execution role for Lambda)
+5. **AWS Lambda** (Node.js ES module API handler)
+6. **Amazon API Gateway** (REST API + Cognito Authorizer + CORS + Gateway Responses)
+7. **Frontend Configuration & Upload** (`frontend/config.js`, upload to S3, CloudFront invalidation)
+8. **Testing & Two-User Data Isolation Verification**
+9. **Common Pitfalls & Troubleshooting**
+10. **Updating & Cleaning Up**
+
+> **About this project:** the application code (frontend and Lambda) was generated with AI. This guide covers how the AWS services are wired together so the app actually works end to end.
 
 ---
 
 ## Architecture Overview
 
 ```text
-Browser (frontend/index.html & home.html on S3 + CloudFront)
+Browser
+  ├── Loads site ──▶ CloudFront (HTTPS) ──(Origin Access Control)──▶ private S3 bucket
+  │                    (index.html, home.html, config.js, models/, views/, controllers/, public/)
   ├── Login / Sign Up ──▶ Cognito Hosted UI (Auth Code + PKCE, no client secret)
   │                         └── Returns ?code=... ──▶ authModel.js exchanges for ID token
   └── API Requests (Authorization: Bearer <id_token>)
         └──▶ API Gateway REST (/tasks, /tasks/{id}, /tasks/import)
                ├── Cognito User Pool Authorizer verifies token & extracts claims.sub
-               └──▶ AWS Lambda (lambda/index.mjs -> routes/controllers/models, Node.js 20 ESM)
+               └──▶ AWS Lambda (lambda/index.mjs -> routes/controllers/models, Node.js ESM)
                       └──▶ DynamoDB table "Tasks" (PK: userId, SK: id)
 ```
 
 **Important Security Rule:** `userId` is always taken from `event.requestContext.authorizer.claims.sub` inside Lambda—never from the URL or request body.
 
+### Why this order?
+
+The CloudFront domain (`https://dxxxxxxxx.cloudfront.net`) is needed in **Cognito callback URLs**, **Lambda `ALLOWED_ORIGIN`**, and **API Gateway CORS**. So we create S3 + CloudFront **first** (Step 2), then reuse that domain everywhere. The actual website files are uploaded at the end (Step 7), once `config.js` has real values.
+
+### Values to keep in a notepad
+
+Fill this in as you go. You will need every one of them later.
+
+| Value | Where you get it | Example |
+|---|---|---|
+| Region | Console top-right (keep it the same everywhere) | `us-east-1` |
+| Account ID | Console top-right menu | `123456789012` |
+| DynamoDB table ARN | Step 1 | `arn:aws:dynamodb:us-east-1:123456789012:table/Tasks` |
+| S3 bucket name | Step 2 | `aura-todo-frontend-yourname-123` |
+| CloudFront domain | Step 2 | `d1234abcd5678.cloudfront.net` |
+| CloudFront distribution ID | Step 2 | `E1ABCDEF234567` |
+| Cognito domain | Step 3 | `https://aura-todo-yourname.auth.us-east-1.amazoncognito.com` |
+| Cognito Client ID | Step 3 | `1234567890abcdefghijklmnop` |
+| API Invoke URL | Step 6 | `https://abc123xyz.execute-api.us-east-1.amazonaws.com/prod` |
+
 ---
 
 ## Step 1: Create the DynamoDB Table (`Tasks`)
 
-1. Sign in to the **AWS Management Console** and select your target region (for example, `us-east-1`). Keep this exact region for Cognito, Lambda, and API Gateway.
+1. Sign in to the **AWS Management Console** and select your target region (for example, `us-east-1`). Keep this exact region for Cognito, Lambda, API Gateway, and S3.
 2. Open **DynamoDB -> Tables -> Create table**.
 3. Configure:
    - **Table name:** `Tasks`
@@ -46,7 +72,81 @@ Browser (frontend/index.html & home.html on S3 + CloudFront)
 
 ---
 
-## Step 2: Create the Cognito User Pool (Hosted UI + PKCE)
+## Step 2: Host the Frontend on S3 + CloudFront
+
+The bucket stays **private**. Only CloudFront can read it, using **Origin Access Control (OAC)**. Visitors always go through HTTPS on the CloudFront domain.
+
+### 2A. Create the S3 bucket
+
+1. Open **S3 -> Buckets -> Create bucket**.
+2. Configure:
+   - **Bucket type:** General purpose
+   - **Bucket name:** globally unique, e.g. `aura-todo-frontend-yourname-123`
+   - **Region:** the same region as everything else
+   - **Block Public Access settings for this bucket:** keep **Block *all* public access** **checked** (do NOT make the bucket public)
+   - **Do NOT enable "Static website hosting".** OAC only works with the normal S3 (REST) endpoint, not the website endpoint.
+3. Click **Create bucket**. Leave it empty for now.
+
+### 2B. Create the CloudFront distribution
+
+1. Open **CloudFront -> Distributions -> Create distribution**.
+2. Enter a **Distribution name** (e.g. `aura-todo-frontend`) and click **Next**.
+   - *(If the console asks you to pick a pricing plan, choose the free or lowest-cost option if one is offered; this is a small demo project.)*
+3. For **Origin type**, choose **Amazon S3**, then select the bucket you just created.
+   - Use the **S3 bucket** from the dropdown (the one ending in `.s3.<region>.amazonaws.com`), **not** a website endpoint URL.
+4. For **Origin access**, choose **Origin access control settings (recommended)** and use the default/auto-created OAC if prompted. Do not choose "Legacy access identities".
+5. Leave the recommended cache settings as they are. **AWS WAF is optional** and adds cost, so you can skip it for this project.
+6. Click **Next**, review, then **Create distribution**.
+7. Copy and save:
+   - the **Distribution domain name** (e.g. `d1234abcd5678.cloudfront.net`)
+   - the **Distribution ID** (e.g. `E1ABCDEF234567`)
+
+### 2C. Allow CloudFront to read the bucket (bucket policy)
+
+CloudFront often adds this policy for you when the distribution is created. Check it anyway:
+
+1. Open **S3 -> your bucket -> Permissions -> Bucket policy**.
+2. If the policy is empty (or CloudFront showed a banner with a **Copy policy** button), paste this, replacing `<BUCKET_NAME>`, `<ACCOUNT_ID>`, and `<DISTRIBUTION_ID>`:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AllowCloudFrontServicePrincipalReadOnly",
+      "Effect": "Allow",
+      "Principal": {
+        "Service": "cloudfront.amazonaws.com"
+      },
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::<BUCKET_NAME>/*",
+      "Condition": {
+        "StringEquals": {
+          "AWS:SourceArn": "arn:aws:cloudfront::<ACCOUNT_ID>:distribution/<DISTRIBUTION_ID>"
+        }
+      }
+    }
+  ]
+}
+```
+
+3. Click **Save changes**.
+
+The `Condition` makes sure only *your* distribution can read the bucket, not every CloudFront distribution in the world.
+
+### 2D. Set the default root object
+
+1. Open your distribution -> **Settings** tab (or **General**) -> **Edit**.
+2. **Default root object:** `index.html`
+3. Click **Save changes** and wait until **Last modified** shows a date instead of *Deploying* (a few minutes).
+
+You now have your site URL: `https://<your-cloudfront-domain>`. It will show an error until you upload files in Step 7. That is expected.
+
+---
+
+## Step 3: Create the Cognito User Pool (Hosted UI + PKCE)
+
+> The Cognito console is updated often. Labels may differ slightly from what is written here, but the settings below are what matter.
 
 1. Open **Amazon Cognito -> User pools -> Create user pool**.
 2. **Step 1 — Configure sign-in experience:**
@@ -73,8 +173,8 @@ Browser (frontend/index.html & home.html on S3 + CloudFront)
      - **App client name:** `aura-todo-web`
      - **Client secret:** **Don't generate a client secret** (PKCE in the browser must NOT use a client secret).
    - **Allowed callback URLs:**
-     - Add `http://localhost:3000/home.html`
-     - *(If deploying to S3/CloudFront later, also add `https://YOUR_CLOUDFRONT_DOMAIN/home.html`)*
+     - Add `https://<your-cloudfront-domain>/home.html`
+     - *(Optional, for local testing) also add `http://localhost:3000/home.html`*
    - Expand **Advanced app client settings** (or edit after creation):
      - **Authentication flows:** Ensure `ALLOW_USER_SRP_AUTH` and `ALLOW_REFRESH_TOKEN_AUTH` are enabled.
      - **OAuth 2.0 grant types:** Check **Authorization code grant** ONLY (uncheck *Implicit grant*).
@@ -84,12 +184,12 @@ Browser (frontend/index.html & home.html on S3 + CloudFront)
    - Open your new User Pool -> **App integration** tab -> scroll down to **App client list** -> click `aura-todo-web`.
    - Copy the **Client ID**.
    - Click **Edit** on **Hosted UI**:
-     - Under **Allowed sign-out URLs**, add `http://localhost:3000/index.html` (and your production `https://.../index.html` if applicable).
+     - Under **Allowed sign-out URLs**, add `https://<your-cloudfront-domain>/index.html` *(and `http://localhost:3000/index.html` if you test locally)*.
      - Click **Save changes**.
 
 ---
 
-## Step 3: Create the Least-Privilege IAM Role for Lambda
+## Step 4: Create the Least-Privilege IAM Role for Lambda
 
 1. Open **IAM -> Policies -> Create policy**.
 2. Switch to the **JSON** editor and paste the policy below (replace `<REGION>`, `<ACCOUNT_ID>`, and `<LAMBDA_NAME>` such as `aura-todo-api`):
@@ -134,34 +234,36 @@ Browser (frontend/index.html & home.html on S3 + CloudFront)
 
 ---
 
-## Step 4: Create & Deploy the AWS Lambda Function
+## Step 5: Create & Deploy the AWS Lambda Function
 
 1. Open **AWS Lambda -> Create function**.
 2. Choose **Author from scratch**:
    - **Function name:** `aura-todo-api`
-   - **Runtime:** **Node.js 20.x**
+   - **Runtime:** **Node.js 24.x** (or **Node.js 22.x**)
+     - Do **not** pick Node.js 20.x. AWS deprecated it on April 30, 2026 and it is scheduled to be blocked for new functions and updates. Newer runtimes use `async/await` handlers, which is what an ES module `export const handler = async (event) => {...}` already uses.
    - **Architecture:** `x86_64` (or `arm64`)
    - Expand **Change default execution role** -> select **Use an existing role** -> choose `AuraTodoLambdaRole`.
 3. Click **Create function**.
 4. In the **Code** tab:
    - Package the MVC files inside `lambda/` into a `.zip` file keeping `index.mjs` at the archive root (include `index.mjs`, `package.json`, `routes/`, `controllers/`, `models/`, and `utils/`; exclude `node_modules/` and `index.test.mjs`).
    - Click **Upload from -> .zip file**, select your archive, and click **Save**.
-   - *(Note: Node.js 20 Lambda already includes `@aws-sdk/client-dynamodb` and `@aws-sdk/lib-dynamodb`, so you do not need to upload `node_modules`.)*
+   - *(Note: the Node.js Lambda runtimes already include `@aws-sdk/client-dynamodb` and `@aws-sdk/lib-dynamodb`, so you do not need to upload `node_modules`.)*
 5. Scroll to **Runtime settings** -> verify **Handler** is `index.handler` (click **Edit** if it is not).
 6. Open **Configuration -> Environment variables -> Edit** and add:
    - `TABLE_NAME` = `Tasks`
-   - `ALLOWED_ORIGIN` = `*` *(temporarily until CloudFront is created in Step 6B, or `http://localhost:3000` for local preview; once CloudFront is created, change this to your exact CloudFront URL such as `https://d1234abcd5678.cloudfront.net` — **no trailing slash**, **no quotes**, and **single origin only**, not comma-separated)*
+   - `ALLOWED_ORIGIN` = `https://<your-cloudfront-domain>` (exact CloudFront URL, e.g. `https://d1234abcd5678.cloudfront.net` — **no trailing slash**, **no quotes**, and **single origin only**, not comma-separated)
+     - *For local testing only, temporarily use `http://localhost:3000` and switch it back afterwards.*
 7. Click **Save**.
 
 ---
 
-## Step 5: Create the API Gateway REST API
+## Step 6: Create the API Gateway REST API
 
 1. Open **Amazon API Gateway -> Create API**.
 2. Find **REST API** (NOT *REST API Private* and NOT *HTTP API*) and click **Build**.
 3. **API name:** `aura-todo-api` | **Endpoint Type:** **Regional** -> click **Create API**.
 
-### 5A. Create the Cognito Authorizer
+### 6A. Create the Cognito Authorizer
 1. In the left sidebar of your API, click **Authorizers -> Create authorizer**.
 2. Configure:
    - **Authorizer name:** `CognitoAuthorizer`
@@ -170,7 +272,7 @@ Browser (frontend/index.html & home.html on S3 + CloudFront)
    - **Token source:** `Authorization`
 3. Click **Create authorizer**.
 
-### 5B. Create Resources & Methods
+### 6B. Create Resources & Methods
 1. Click **Resources** in the left sidebar.
 2. Select `/` -> click **Create resource**:
    - **Resource name:** `tasks`
@@ -188,7 +290,7 @@ Browser (frontend/index.html & home.html on S3 + CloudFront)
    - Click **Create resource** (creates `/tasks/{id}`).
 7. Select `/tasks/{id}` -> create **`PUT`** and **`DELETE`** methods, both with **Lambda proxy integration ON** -> `aura-todo-api`.
 
-### 5C. Attach Cognito Authorizer to Every Method
+### 6C. Attach Cognito Authorizer to Every Method
 Repeat for each of these methods (`GET /tasks`, `POST /tasks`, `POST /tasks/import`, `PUT /tasks/{id}`, `DELETE /tasks/{id}`):
 1. Click the method (e.g., `GET` under `/tasks`).
 2. Open the **Method request** tab -> click **Edit**.
@@ -197,26 +299,30 @@ Repeat for each of these methods (`GET /tasks`, `POST /tasks`, `POST /tasks/impo
 
 > **Important:** Do **NOT** attach `CognitoAuthorizer` to `OPTIONS` methods—browsers never send `Authorization` headers on CORS preflight requests.
 
-### 5D. Enable CORS on All Resources
+### 6D. Enable CORS on All Resources
+Use your CloudFront URL as the allowed origin, with **single quotes** and **no trailing slash**: `'https://<your-cloudfront-domain>'`.
+
 1. Select `/tasks` -> click **Enable CORS**:
    - **Gateway responses:** Check `DEFAULT_4XX` and `DEFAULT_5XX`
    - **Access-Control-Allow-Methods:** Check `GET`, `POST`, `OPTIONS`
    - **Access-Control-Allow-Headers:** `Content-Type,Authorization`
-   - **Access-Control-Allow-Origin:** `'http://localhost:3000'` (or `'*'` during local dev)
+   - **Access-Control-Allow-Origin:** `'https://<your-cloudfront-domain>'`
    - Click **Save**.
 2. Select `/tasks/{id}` -> click **Enable CORS**:
    - Check `PUT`, `DELETE`, `OPTIONS`
    - **Access-Control-Allow-Headers:** `Content-Type,Authorization`
-   - **Access-Control-Allow-Origin:** `'http://localhost:3000'` (or `'*'`)
+   - **Access-Control-Allow-Origin:** `'https://<your-cloudfront-domain>'`
    - Click **Save**.
 3. *(If using `/tasks/import`)* Select `/tasks/import` -> **Enable CORS** for `POST`, `OPTIONS` with the same headers and origin.
 4. Double-check **Gateway responses** in the left sidebar:
    - Open **Default 4XX** and **Default 5XX** and verify both have:
-     - `Access-Control-Allow-Origin`: `'http://localhost:3000'` (or `'*'`)
+     - `Access-Control-Allow-Origin`: `'https://<your-cloudfront-domain>'`
      - `Access-Control-Allow-Headers`: `'Content-Type,Authorization'`
    - *(In API Gateway Gateway Responses, header values must be wrapped in single quotes!)*
 
-### 5E. Deploy the API Stage
+> **One origin only:** CORS here allows a single origin. If you also want to test from `http://localhost:3000`, switch Lambda `ALLOWED_ORIGIN`, the CORS settings, and the Gateway Responses to localhost for that session, then switch back to CloudFront and redeploy.
+
+### 6E. Deploy the API Stage
 1. Click **Deploy API** (top right of Resources view).
 2. **Stage:** `[New stage]` -> **Stage name:** `prod` -> click **Deploy**.
 3. Copy the **Invoke URL** displayed at the top of the `prod` stage page:
@@ -224,10 +330,10 @@ Repeat for each of these methods (`GET /tasks`, `POST /tasks`, `POST /tasks/impo
 
 ---
 
-## Step 6: Configure & Run the Frontend
+## Step 7: Configure `config.js` and Upload the Frontend
 
-### 6A. Update `frontend/config.js`
-Edit `frontend/config.js` with your exact values from Steps 2 and 5E:
+### 7A. Update `frontend/config.js`
+Edit `frontend/config.js` with your exact values from Steps 3 and 6E:
 
 ```javascript
 window.AURA_CONFIG = {
@@ -240,22 +346,38 @@ window.AURA_CONFIG = {
 };
 ```
 
-### 6B. Option 1 — Host Frontend in AWS (S3 + CloudFront)
-1. Create an S3 bucket (e.g., `aura-todo-frontend-<unique>`) and upload the entire contents of `frontend/` (`index.html`, `home.html`, `config.js`, `models/`, `views/`, `controllers/`, and `public/`) directly to the root of the bucket (preserving subfolder paths).
-2. Create a **CloudFront distribution** pointing to that S3 bucket using **Origin Access Control (OAC)**, with **Default root object** set to `index.html`.
-3. Update:
-   - **Cognito App Client Hosted UI** Callback URL to `https://<cloudfront-domain>/home.html` and Sign-out URL to `https://<cloudfront-domain>/index.html`.
-   - **Lambda `ALLOWED_ORIGIN`** to `https://<cloudfront-domain>` (no quotes, no trailing slash), and **API Gateway CORS / Gateway Responses** (`DEFAULT_4XX` / `DEFAULT_5XX`) to `'https://<cloudfront-domain>'` (wrapped in single quotes, no trailing slash), then redeploy the API Gateway `prod` stage!
+`REDIRECT_URI` and `LOGOUT_URI` are built from the current origin, so they automatically become `https://<cloudfront-domain>/home.html` and `.../index.html`. They must match the Cognito URLs from Step 3 exactly.
 
-### 6B. Option 2 — Local Static Preview (Optional)
-From the project root, serve `frontend/` on port `3000` with any static file server (e.g., `npx serve frontend -l 3000`), then open `http://localhost:3000`.
+### 7B. Upload the files to S3
+
+Upload the **contents** of `frontend/` to the **root** of the bucket, so that `index.html` sits at the top level (not inside a `frontend/` folder). That means `index.html`, `home.html`, `config.js`, `models/`, `views/`, `controllers/`, and `public/`.
+
+**Option 1 — Console:**
+1. Open **S3 -> your bucket -> Upload**.
+2. Drag in everything *inside* `frontend/` (select all files and folders, not the `frontend` folder itself).
+3. Click **Upload**.
+
+**Option 2 — AWS CLI** (if you have it configured):
+```bash
+aws s3 sync frontend/ s3://<BUCKET_NAME> --delete
+```
+
+### 7C. Open your site
+Visit `https://<your-cloudfront-domain>`. You should see the landing page (`index.html`).
+
+> If you see `AccessDenied` or a 403, check Step 2C (bucket policy) and 2D (default root object), and confirm `index.html` is at the bucket root.
+
+### 7D. Optional: local static preview
+For quick UI work without S3, serve `frontend/` locally on port `3000` (e.g., `npx serve frontend -l 3000`) and open `http://localhost:3000`. This needs the localhost URLs added in Cognito and the CORS/Lambda origin switched to localhost (see the note in Step 6D).
 
 ---
 
-## Step 7: Test Two-User Data Isolation
+## Step 8: Test Two-User Data Isolation
+
+Use your CloudFront URL below (or `http://localhost:3000` if you are testing locally).
 
 1. **User A (Normal Browser Window):**
-   - Open `http://localhost:3000`, click **Sign Up**, create `userA@example.com`, enter the email verification code, and sign in.
+   - Open `https://<your-cloudfront-domain>`, click **Sign Up**, create `userA@example.com`, enter the email verification code, and sign in.
    - You will be redirected to `/home.html`. Create a task titled `"User A Private Task"`.
    - Open DevTools -> **Console** and run:
      ```js
@@ -263,7 +385,7 @@ From the project root, serve `frontend/` on port `3000` with any static file ser
      ```
      Note User A's `sub` UUID and the task `id` returned by `POST /tasks` in the **Network** tab.
 2. **User B (Incognito / Private Window):**
-   - Open `http://localhost:3000` in an Incognito window, click **Sign Up**, register `userB@example.com`, and verify email.
+   - Open the same URL in an Incognito window, click **Sign Up**, register `userB@example.com`, and verify email.
    - Confirm User B lands on `/home.html` and sees **0 tasks** (none of User A's tasks).
    - Create a task titled `"User B Task"`.
 3. **Cross-User Isolation Check (`curl`):**
@@ -278,7 +400,7 @@ From the project root, serve `frontend/` on port `3000` with any static file ser
 
 ---
 
-## Common Pitfalls
+## Step 9: Common Pitfalls
 
 1. **CORS errors hiding `401` / `403` / `500` responses:**
    - API Gateway rejects expired/missing tokens before invoking Lambda. If **Gateway Responses** (`DEFAULT_4XX` / `DEFAULT_5XX`) do not include `Access-Control-Allow-Origin` and `Access-Control-Allow-Headers`, the browser blocks the error response as a CORS error and `authModel.js` cannot detect the `401` to trigger logout.
@@ -289,6 +411,38 @@ From the project root, serve `frontend/` on port `3000` with any static file ser
 4. **Forgetting to redeploy API Gateway:**
    - Any change to methods, authorizers, CORS, or Gateway Responses requires clicking **Deploy API -> `prod`** before taking effect.
 5. **Cognito `redirect_mismatch` errors:**
-   - Callback and Sign-out URLs in Cognito App Client settings must match `REDIRECT_URI` and `LOGOUT_URI` in `frontend/config.js` character-for-character (protocol, port, and exact path).
+   - Callback and Sign-out URLs in Cognito App Client settings must match `REDIRECT_URI` and `LOGOUT_URI` in `frontend/config.js` character-for-character (protocol, port, and exact path). A trailing slash or `http` vs `https` mismatch is enough to break it.
 6. **App Client generated with a Secret:**
    - Browser PKCE token exchange (`/oauth2/token`) fails with `invalid_client` if the Cognito App Client has a client secret. Always create it as a **Public client** with no secret.
+7. **CloudFront `AccessDenied` / 403 on the site URL:**
+   - Usually the bucket policy is missing or has the wrong distribution ID (Step 2C), the OAC is not attached to the origin, or `index.html` is not at the bucket root. Also make sure you did not turn on S3 static website hosting and point CloudFront at the website endpoint.
+8. **Still seeing old files after uploading changes:**
+   - CloudFront caches files. Run an invalidation (Step 10) after every upload, especially for `config.js`, `.js`, and `.html` files.
+9. **CORS works on localhost but not on CloudFront (or the other way round):**
+   - `ALLOWED_ORIGIN`, the API Gateway CORS settings, and the Gateway Responses all allow one origin at a time. Make sure all three match the URL in your browser's address bar, then redeploy the API.
+10. **Lambda runtime errors after picking Node.js 20.x:**
+    - Node.js 20 is deprecated on Lambda. Use Node.js 24.x or 22.x (Step 5).
+
+---
+
+## Step 10: Updating & Cleaning Up
+
+### Update the website after code changes
+```bash
+aws s3 sync frontend/ s3://<BUCKET_NAME> --delete
+aws cloudfront create-invalidation --distribution-id <DISTRIBUTION_ID> --paths "/*"
+```
+Or upload via the S3 console, then in **CloudFront -> your distribution -> Invalidations -> Create invalidation**, enter `/*`.
+
+### Update the Lambda code
+Re-zip `lambda/` (same rules as Step 5) and upload it in the **Code** tab. No API redeploy is needed for Lambda-only changes.
+
+### Clean up to avoid charges
+Delete in this order when you are done with the project:
+1. **CloudFront:** disable the distribution, wait for it to finish, then delete it.
+2. **S3:** empty the bucket, then delete it.
+3. **API Gateway:** delete the REST API.
+4. **Lambda:** delete the function (and its CloudWatch log group).
+5. **Cognito:** delete the user pool.
+6. **DynamoDB:** delete the `Tasks` table.
+7. **IAM:** delete `AuraTodoLambdaRole` and `AuraTodoLambdaPolicy`.
